@@ -1,0 +1,29 @@
+/* WS Flow Mailer admin styles */
+
+.wsfm-settings .wsfm-provider-fields {
+	margin-top: 1em;
+}
+
+.wsfm-settings #wsfm-test-connection {
+	margin-left: 8px;
+	vertical-align: middle;
+}
+
+.wsfm-settings #wsfm-test-result {
+	display: inline-block;
+	margin-left: 12px;
+	font-weight: 600;
+	vertical-align: middle;
+}
+
+.wsfm-settings .wsfm-test-pending {
+	color: #646970;
+}
+
+.wsfm-settings .wsfm-test-success {
+	color: #00a32a;
+}
+
+.wsfm-settings .wsfm-test-error {
+	color: #d63638;
+}

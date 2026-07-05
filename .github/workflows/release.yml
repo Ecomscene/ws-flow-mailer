@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The three version locations must all match the pushed tag.
+      - name: Verify version consistency
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          HEADER=$(grep -oP '^\s*\*\s*Version:\s*\K[0-9][0-9.]*' ws-flow-mailer.php | head -1)
+          CONST=$(grep -oP "define\(\s*'WSFM_VERSION',\s*'\K[0-9][0-9.]*" ws-flow-mailer.php)
+          STABLE=$(grep -oP '^Stable tag:\s*\K[0-9][0-9.]*' readme.txt)
+          echo "tag=$TAG header=$HEADER const=$CONST stable=$STABLE"
+          if [ "$TAG" != "$HEADER" ] || [ "$TAG" != "$CONST" ] || [ "$TAG" != "$STABLE" ]; then
+            echo "::error::Version mismatch between tag, plugin header, WSFM_VERSION and readme.txt"
+            exit 1
+          fi
+
+      - name: Build zip
+        run: |
+          mkdir -p build/ws-flow-mailer
+          rsync -a --exclude='.git' --exclude='.github' --exclude='build' ./ build/ws-flow-mailer/
+          cd build
+          zip -rq ../ws-flow-mailer.zip ws-flow-mailer
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ws-flow-mailer.zip
+          generate_release_notes: true
