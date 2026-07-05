@@ -1,7 +1,8 @@
 <?php
 /**
- * Admin menu, settings page, save handler and the "Test verbinding" AJAX
- * endpoint. All actions are guarded by nonce + manage_woocommerce.
+ * Settings submenu: provider/credentials, suppression list management,
+ * SNS webhook instructions and the identity-stitching toggle.
+ * All actions are guarded by nonce + manage_woocommerce.
  *
  * @package WS_Flow_Mailer
  */
@@ -11,32 +12,24 @@ defined( 'ABSPATH' ) || exit;
 class WSFM_Admin_Settings {
 
 	const CAPABILITY = 'manage_woocommerce';
-	const MENU_SLUG  = 'ws-flow-mailer';
+	const MENU_SLUG  = 'ws-flow-mailer-settings';
 	const NONCE      = 'wsfm_settings';
 
 	public function __construct() {
-		add_action( 'admin_menu', array( $this, 'register_menu' ) );
+		add_action( 'admin_menu', array( $this, 'register_menu' ), 20 );
 		add_action( 'admin_post_wsfm_save_settings', array( $this, 'handle_save' ) );
+		add_action( 'admin_post_wsfm_suppression_add', array( $this, 'handle_suppression_add' ) );
+		add_action( 'admin_post_wsfm_suppression_remove', array( $this, 'handle_suppression_remove' ) );
 		add_action( 'wp_ajax_wsfm_test_connection', array( $this, 'handle_test_connection' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 	}
 
 	/**
-	 * Top-level menu + settings submenu. The Flows submenu joins later.
+	 * Settings submenu under the WS Flow Mailer parent menu.
 	 */
 	public function register_menu() {
-		add_menu_page(
-			__( 'WS Flow Mailer', 'ws-flow-mailer' ),
-			__( 'WS Flow Mailer', 'ws-flow-mailer' ),
-			self::CAPABILITY,
-			self::MENU_SLUG,
-			array( $this, 'render_settings_page' ),
-			'dashicons-email-alt2',
-			56
-		);
-
 		add_submenu_page(
-			self::MENU_SLUG,
+			WSFM_Flow_Admin_UI::SLUG_DASHBOARD,
 			__( 'Instellingen', 'ws-flow-mailer' ),
 			__( 'Instellingen', 'ws-flow-mailer' ),
 			self::CAPABILITY,
@@ -46,12 +39,12 @@ class WSFM_Admin_Settings {
 	}
 
 	/**
-	 * Load admin assets on our own pages only.
+	 * Load admin assets on all WS Flow Mailer pages.
 	 *
 	 * @param string $hook Current admin page hook.
 	 */
 	public function enqueue_assets( $hook ) {
-		if ( false === strpos( $hook, self::MENU_SLUG ) ) {
+		if ( false === strpos( $hook, 'ws-flow-mailer' ) ) {
 			return;
 		}
 
@@ -61,9 +54,13 @@ class WSFM_Admin_Settings {
 			'wsfm-admin',
 			'wsfmAdmin',
 			array(
-				'ajaxUrl'   => admin_url( 'admin-ajax.php' ),
-				'testNonce' => wp_create_nonce( 'wsfm_test_connection' ),
-				'testing'   => __( 'Bezig met testen…', 'ws-flow-mailer' ),
+				'ajaxUrl'    => admin_url( 'admin-ajax.php' ),
+				'testNonce'  => wp_create_nonce( 'wsfm_test_connection' ),
+				'adminNonce' => wp_create_nonce( 'wsfm_admin' ),
+				'testing'    => __( 'Bezig met testen…', 'ws-flow-mailer' ),
+				'sending'    => __( 'Bezig met versturen…', 'ws-flow-mailer' ),
+				'confirmDeleteFlow'     => __( 'Weet je zeker dat je deze flow wilt verwijderen? Actieve wachtrij-items worden gestopt.', 'ws-flow-mailer' ),
+				'confirmDeleteTemplate' => __( 'Weet je zeker dat je deze template wilt verwijderen?', 'ws-flow-mailer' ),
 			)
 		);
 	}
@@ -102,7 +99,10 @@ class WSFM_Admin_Settings {
 			wp_die( esc_html__( 'Je hebt geen toestemming om deze pagina te bekijken.', 'ws-flow-mailer' ) );
 		}
 
-		$settings = WSFM_Credentials::get_settings();
+		$settings    = WSFM_Credentials::get_settings();
+		$suppression = WSFM_Suppression::get_list( 50 );
+		$sns_status  = get_option( 'wsfm_sns_status', array() );
+
 		include WSFM_PLUGIN_DIR . 'admin/settings-page.php';
 	}
 
@@ -127,18 +127,18 @@ class WSFM_Admin_Settings {
 
 		WSFM_Credentials::save_settings(
 			array(
-				'provider'            => $provider,
-				'ses_region'          => $region,
-				'ses_from_email'      => isset( $_POST['wsfm_ses_from_email'] ) ? sanitize_email( wp_unslash( $_POST['wsfm_ses_from_email'] ) ) : '',
-				'ses_from_name'       => isset( $_POST['wsfm_ses_from_name'] ) ? sanitize_text_field( wp_unslash( $_POST['wsfm_ses_from_name'] ) ) : '',
-				'brevo_from_email'    => isset( $_POST['wsfm_brevo_from_email'] ) ? sanitize_email( wp_unslash( $_POST['wsfm_brevo_from_email'] ) ) : '',
-				'delete_on_uninstall' => isset( $_POST['wsfm_delete_on_uninstall'] ) ? 1 : 0,
+				'provider'                => $provider,
+				'ses_region'              => $region,
+				'ses_from_email'          => isset( $_POST['wsfm_ses_from_email'] ) ? sanitize_email( wp_unslash( $_POST['wsfm_ses_from_email'] ) ) : '',
+				'ses_from_name'           => isset( $_POST['wsfm_ses_from_name'] ) ? sanitize_text_field( wp_unslash( $_POST['wsfm_ses_from_name'] ) ) : '',
+				'brevo_from_email'        => isset( $_POST['wsfm_brevo_from_email'] ) ? sanitize_email( wp_unslash( $_POST['wsfm_brevo_from_email'] ) ) : '',
+				'delete_on_uninstall'     => isset( $_POST['wsfm_delete_on_uninstall'] ) ? 1 : 0,
+				'identity_stitching'      => isset( $_POST['wsfm_identity_stitching'] ) ? 1 : 0,
+				'identity_assume_consent' => isset( $_POST['wsfm_identity_assume_consent'] ) ? 1 : 0,
 			)
 		);
 
-		// Secrets: empty input means "keep the stored value". Never sanitize
-		// with sanitize_text_field-style trimming beyond whitespace — keys can
-		// contain almost any character.
+		// Secrets: empty input means "keep the stored value".
 		$access_key = isset( $_POST['wsfm_ses_access_key'] ) ? trim( (string) wp_unslash( $_POST['wsfm_ses_access_key'] ) ) : '';
 		$secret_key = isset( $_POST['wsfm_ses_secret_key'] ) ? trim( (string) wp_unslash( $_POST['wsfm_ses_secret_key'] ) ) : '';
 		$brevo_key  = isset( $_POST['wsfm_brevo_api_key'] ) ? trim( (string) wp_unslash( $_POST['wsfm_brevo_api_key'] ) ) : '';
@@ -148,6 +148,42 @@ class WSFM_Admin_Settings {
 		WSFM_Credentials::save_secret( 'brevo_api_key', $brevo_key, false );
 
 		wp_safe_redirect( add_query_arg( 'wsfm-updated', '1', admin_url( 'admin.php?page=' . self::MENU_SLUG ) ) );
+		exit;
+	}
+
+	/**
+	 * Manually add an address to the suppression list.
+	 */
+	public function handle_suppression_add() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			wp_die( esc_html__( 'Je hebt geen toestemming om deze actie uit te voeren.', 'ws-flow-mailer' ) );
+		}
+		check_admin_referer( 'wsfm_suppression' );
+
+		$email = isset( $_POST['wsfm_suppress_email'] ) ? sanitize_email( wp_unslash( $_POST['wsfm_suppress_email'] ) ) : '';
+		if ( is_email( $email ) ) {
+			WSFM_Suppression::add( $email, 'manual' );
+		}
+
+		wp_safe_redirect( add_query_arg( 'wsfm-updated', '1', admin_url( 'admin.php?page=' . self::MENU_SLUG ) ) . '#wsfm-suppression' );
+		exit;
+	}
+
+	/**
+	 * Remove an address from the suppression list (e.g. false positive).
+	 */
+	public function handle_suppression_remove() {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			wp_die( esc_html__( 'Je hebt geen toestemming om deze actie uit te voeren.', 'ws-flow-mailer' ) );
+		}
+		check_admin_referer( 'wsfm_suppression' );
+
+		$email = isset( $_POST['wsfm_suppress_email'] ) ? sanitize_email( wp_unslash( $_POST['wsfm_suppress_email'] ) ) : '';
+		if ( $email ) {
+			WSFM_Suppression::remove( $email );
+		}
+
+		wp_safe_redirect( add_query_arg( 'wsfm-updated', '1', admin_url( 'admin.php?page=' . self::MENU_SLUG ) ) . '#wsfm-suppression' );
 		exit;
 	}
 
